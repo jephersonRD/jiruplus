@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.tunnel/
+review/
+*.log
+server.log
+vite.log
+repo.json
+.env
+.env.*

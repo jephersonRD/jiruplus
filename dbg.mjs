@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+await page.goto('http://127.0.0.1:4173/#/catalogo', { waitUntil: 'networkidle' });
+await page.waitForTimeout(800);
+const btns = await page.locator('button[aria-haspopup="listbox"]').evaluateAll(els => els.map(e => ({ text: e.textContent, vis: !!(e.offsetWidth || e.offsetHeight), expanded: e.getAttribute('aria-expanded') })));
+console.log(btns);
+await page.locator('button[aria-haspopup="listbox"]').first().click({ force: true });
+await page.waitForTimeout(600);
+console.log('options:', await page.locator('[role="option"]').allTextContents());
+await page.screenshot({ path: '/tmp/shots/catalog-dropdown.png' });
+await browser.close();
