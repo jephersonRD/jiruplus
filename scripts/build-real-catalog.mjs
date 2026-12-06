@@ -326,6 +326,11 @@ const main = async () => {
     classicIds.push(item.id);
     fullIds.add(item.id);
   }
+  // Dragon Ball es una franquicia con muchas temporadas largas y siempre debe
+  // conservar la lista completa de episodios, aunque no entre en el cupo clásico.
+  for (const item of rawItems) {
+    if (/dragon ball/i.test(item.title)) fullIds.add(item.id);
+  }
 
   /* Fichas en vivo. */
   const cache = await loadDetailCache();
