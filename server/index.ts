@@ -26,6 +26,7 @@ const DEFAULT_ORIGINS = [
   "http://127.0.0.1:5173",
   "http://localhost:8787",
   "http://127.0.0.1:8787",
+  "https://jephersonrd.github.io",
 ];
 
 const allowedOrigins = new Set(
@@ -36,6 +37,7 @@ const allowedOrigins = new Set(
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", true);
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;

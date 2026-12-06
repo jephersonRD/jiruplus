@@ -171,6 +171,7 @@ export function Watch({ id, number }: { id: string; number: string }) {
           <div className="mt-8 grid gap-8 lg:grid-cols-[1.35fr_0.65fr] lg:gap-12">
             <div>
               <Player
+                key={`${provider}:${externalUrl}`}
                 source={provider}
                 url={externalUrl}
                 title={`${anime.title} · Episodio ${displayNumber}`}

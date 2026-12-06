@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { apiUrl, proxyUrl } from "../lib/api";
 import { cn } from "../utils/cn";
 
 interface ExtractResponse {
@@ -34,9 +35,6 @@ interface PlayerProps {
 }
 
 type Phase = "idle" | "loading" | "playing" | "error" | "iframe";
-
-const proxyUrl = (streamUrl: string, referer: string) =>
-  `/api/proxy?u=${encodeURIComponent(streamUrl)}&r=${encodeURIComponent(referer)}`;
 
 const isHls = (url: string) => /\.m3u8(?:\?|#|$)/i.test(url);
 
@@ -68,6 +66,22 @@ export function Player({
       hlsRef.current = null;
     };
   }, []);
+
+  // Cambiar de episodio debe parar el stream anterior y volver al botón.
+  useEffect(() => {
+    abortRef.current?.abort();
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+    setStream(null);
+    setError("");
+    setPhase("idle");
+  }, [source, url]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -134,14 +148,26 @@ export function Player({
     setError("");
     try {
       const response = await fetch(
-        `/api/extract?source=${encodeURIComponent(source)}&url=${encodeURIComponent(url)}`,
+        apiUrl(
+          `/api/extract?source=${encodeURIComponent(source)}&url=${encodeURIComponent(url)}`,
+        ),
         { signal: controller.signal },
       );
-      const payload = (await response.json().catch(() => null)) as
-        | (ExtractResponse & { error?: string; detail?: string; level?: number })
-        | null;
-      if (!response.ok || !payload?.streamUrl) {
-        const detail = payload?.detail || payload?.error || `HTTP ${response.status}`;
+      const text = await response.text();
+      let payload: (ExtractResponse & { error?: string; detail?: string; level?: number }) | null =
+        null;
+      try {
+        payload = JSON.parse(text) as ExtractResponse;
+      } catch {
+        payload = null;
+      }
+      if (!payload) {
+        throw new Error(
+          `La API de reproducción respondió ${response.status} con HTML. En GitHub Pages hace falta un servidor Node: configura VITE_API_BASE.`,
+        );
+      }
+      if (!response.ok || !payload.streamUrl) {
+        const detail = payload.detail || payload.error || `HTTP ${response.status}`;
         throw new Error(detail);
       }
       setStream(payload);

@@ -75,11 +75,17 @@ function buildUpstreamHeaders(
   return headers;
 }
 
-function proxyUrlFor(target: string, referer: string): string {
-  return `/api/proxy?u=${encodeURIComponent(target)}&r=${encodeURIComponent(referer)}`;
+function proxyUrlFor(target: string, referer: string, publicOrigin: string): string {
+  const query = `?u=${encodeURIComponent(target)}&r=${encodeURIComponent(referer)}`;
+  return publicOrigin ? `${publicOrigin}/api/proxy${query}` : `/api/proxy${query}`;
 }
 
-function rewritePlaylist(text: string, baseUrl: string, referer: string): string {
+function rewritePlaylist(
+  text: string,
+  baseUrl: string,
+  referer: string,
+  publicOrigin: string,
+): string {
   const lines = text.split(/\r?\n/);
   const output: string[] = [];
 
@@ -92,7 +98,7 @@ function rewritePlaylist(text: string, baseUrl: string, referer: string): string
     } catch {
       return raw;
     }
-    return proxyUrlFor(absolute, referer);
+    return proxyUrlFor(absolute, referer, publicOrigin);
   };
 
   for (const line of lines) {
@@ -275,6 +281,7 @@ export async function proxyHandler(req: Request, res: Response): Promise<void> {
     playlist,
     upstream.url || effectiveUrl,
     effectiveReferer,
+    `${req.protocol}://${req.get("host")}`,
   );
   const body = Buffer.from(rewritten, "utf8");
   res.status(200);
