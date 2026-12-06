@@ -1,0 +1,22 @@
+{
+  "name": "jiruhub-server",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "API de extracción y proxy de streams de JIRUHUB",
+  "scripts": {
+    "start": "tsx index.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "playwright": "1.65.2",
+    "tsx": "4.23.15"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "22.19.17"
+  }
+}

@@ -1,10 +1,12 @@
 /**
- * Caché en memoria con TTL y purga periódica.
+ * Caché en memoria con TTL y tamaño máximo.
  *
- * Se usa para las extracciones (10 minutos) y para recordar las cabeceras con
- * las que el proxy debe pedir cada stream. No hay persistencia: si el proceso
- * se reinicia, se vuelve a extraer.
+ * Se usa para las extracciones y para recordar las cabeceras con las que el
+ * proxy debe pedir cada stream. No hay persistencia: si el proceso se reinicia,
+ * se vuelve a extraer.
  */
+
+import { config } from "./config.js";
 
 interface Entry<T> {
   value: T;
@@ -14,22 +16,30 @@ interface Entry<T> {
 
 const store = new Map<string, Entry<unknown>>();
 const inflight = new Map<string, Promise<unknown>>();
+const MAX_ENTRIES = config.cacheMaxEntries;
 
-function purgeExpired() {
-  const now = Date.now();
+function purgeExpired(now = Date.now()) {
   for (const [key, entry] of store) {
     if (entry.expiresAt <= now) store.delete(key);
   }
-  for (const [key, entry] of store) {
-    if (store.size <= 600) break;
-    // La entrada más antigua primero.
-    if (entry.savedAt < now - 60_000) {
-      store.delete(key);
+}
+
+function enforceLimit() {
+  while (store.size > MAX_ENTRIES) {
+    let oldestKey: string | null = null;
+    let oldestAt = Number.POSITIVE_INFINITY;
+    for (const [key, entry] of store) {
+      if (entry.savedAt < oldestAt) {
+        oldestAt = entry.savedAt;
+        oldestKey = key;
+      }
     }
+    if (!oldestKey) break;
+    store.delete(oldestKey);
   }
 }
 
-const sweeper = setInterval(purgeExpired, 60_000);
+const sweeper = setInterval(() => purgeExpired(), 60_000);
 sweeper.unref?.();
 
 export function cacheGet<T>(key: string): T | undefined {
@@ -49,6 +59,7 @@ export function cacheSet<T>(key: string, value: T, ttlMs: number): T {
     savedAt: Date.now(),
   });
   purgeExpired();
+  enforceLimit();
   return value;
 }
 
@@ -93,5 +104,5 @@ export async function cached<T>(
 
 export function cacheStats() {
   purgeExpired();
-  return { entries: store.size, inflight: inflight.size };
+  return { entries: store.size, inflight: inflight.size, maxEntries: MAX_ENTRIES };
 }

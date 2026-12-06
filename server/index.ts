@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { cacheStats } from "./cache.js";
+import { config } from "./config.js";
 import { closeBrowser, ExtractionError } from "./extract/common.js";
 import { resolveSource } from "./extract/registry.js";
 import { extractEpisode } from "./extract/service.js";
@@ -19,21 +20,8 @@ import { isPublicHttpUrl, proxyHandler } from "./proxy.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = Number(process.env.PORT || 8787);
 
-const DEFAULT_ORIGINS = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:8787",
-  "http://127.0.0.1:8787",
-  "https://jephersonrd.github.io",
-];
-
-const allowedOrigins = new Set(
-  (process.env.ALLOWED_ORIGINS?.split(",") ?? DEFAULT_ORIGINS)
-    .map((origin) => origin.trim())
-    .filter(Boolean),
-);
+const allowedOrigins = new Set(config.allowedOrigins);
 
 const app = express();
 app.disable("x-powered-by");
@@ -64,6 +52,10 @@ app.use((req, res, next) => {
     return;
   }
   next();
+});
+
+app.get("/healthz", (_req, res) => {
+  res.status(200).json({ ok: true });
 });
 
 app.get("/api/health", (_req, res) => {
@@ -142,9 +134,12 @@ app.use((_req, res) => {
   res.status(404).json({ error: "Ruta no encontrada", level: 0, detail: "" });
 });
 
-const server = app.listen(PORT, () => {
-  console.log(`[jiruhub] servidor en http://localhost:${PORT}`);
+const server = app.listen(config.port, "0.0.0.0", () => {
+  console.log(`[jiruhub] servidor en http://0.0.0.0:${config.port}`);
   console.log(`[jiruhub] CORS permitido: ${[...allowedOrigins].join(", ")}`);
+  console.log(
+    `[jiruhub] caché TTL=${config.cacheTtlMs}ms max=${config.cacheMaxEntries} · playwright=${config.playwrightMaxConcurrency} · extracción=${config.extractTimeoutMs}ms`,
+  );
 });
 
 async function shutdown(signal: string) {

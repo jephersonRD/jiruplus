@@ -1,4 +1,5 @@
 import { cacheDelete, cacheGet, cacheSet } from "./cache.js";
+import { config } from "./config.js";
 
 /**
  * Cabeceras internas que necesita el proxy para pedir un stream.
@@ -11,7 +12,7 @@ export interface StreamContext {
   headers: Record<string, string>;
 }
 
-const TTL_MS = 10 * 60_000;
+const TTL_MS = config.cacheTtlMs;
 
 function key(streamUrl: string): string {
   return `stream:${streamUrl}`;

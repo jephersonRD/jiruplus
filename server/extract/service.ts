@@ -1,9 +1,29 @@
 import { cacheDelete, cached } from "../cache.js";
+import { config } from "../config.js";
 import { setStreamContext } from "../streamContext.js";
-import { type LadderResult, runLadder } from "./common.js";
+import { ExtractionError, type LadderResult, runLadder } from "./common.js";
 import { resolveSource } from "./registry.js";
 
-export const EXTRACT_TTL_MS = 10 * 60_000;
+export const EXTRACT_TTL_MS = config.cacheTtlMs;
+
+function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new ExtractionError(
+          "La extracción tardó demasiado",
+          1,
+          `Se superaron ${ms} ms esperando al extractor`,
+        ),
+      );
+    }, ms);
+    timer.unref?.();
+  });
+  return Promise.race([task, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 export interface ExtractResponse {
   streamUrl: string;
@@ -53,7 +73,10 @@ export async function extractEpisode(
   if (options.force) cacheDelete(key);
 
   const result = await cached<LadderResult>(key, EXTRACT_TTL_MS, async () => {
-    const ladder = await runLadder(extractor, pageUrl);
+    const ladder = await withTimeout(
+      runLadder(extractor, pageUrl),
+      config.extractTimeoutMs,
+    );
     return ladder;
   });
 

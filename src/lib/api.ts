@@ -7,7 +7,11 @@
  */
 const raw = (import.meta.env.VITE_API_BASE ?? "").trim();
 
-export const API_BASE = raw.replace(/\/+$/, "");
+export const API_BASE = raw
+  ? raw.replace(/\/+$/, "")
+  : import.meta.env.DEV
+    ? "http://localhost:8787"
+    : "";
 
 export const apiUrl = (path: string) =>
   path.startsWith("/") ? `${API_BASE}${path}` : `${API_BASE}/${path}`;

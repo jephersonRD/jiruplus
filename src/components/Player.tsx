@@ -58,6 +58,7 @@ export function Player({
   const [phase, setPhase] = useState<Phase>("idle");
   const [stream, setStream] = useState<ExtractResponse | null>(null);
   const [error, setError] = useState<string>("");
+  const [loadingLabel, setLoadingLabel] = useState("Resolviendo el episodio…");
 
   useEffect(() => {
     return () => {
@@ -80,6 +81,7 @@ export function Player({
     }
     setStream(null);
     setError("");
+    setLoadingLabel("Resolviendo el episodio…");
     setPhase("idle");
   }, [source, url]);
 
@@ -146,34 +148,99 @@ export function Player({
     abortRef.current = controller;
     setPhase("loading");
     setError("");
-    try {
-      const response = await fetch(
-        apiUrl(
-          `/api/extract?source=${encodeURIComponent(source)}&url=${encodeURIComponent(url)}`,
-        ),
-        { signal: controller.signal },
-      );
-      const text = await response.text();
-      let payload: (ExtractResponse & { error?: string; detail?: string; level?: number }) | null =
-        null;
+    setLoadingLabel("Comprobando servidor…");
+
+    // Ping informativo: si tarda más de 3 s, avisamos de que el host está
+    // despertando, pero no bloqueamos la extracción (Render free tarda 30-60 s).
+    const healthPromise = fetch(apiUrl("/healthz"), {
+      signal: AbortSignal.timeout(8000),
+    })
+      .then((response) => response.ok)
+      .catch(() => false);
+    const slow = new Promise<"slow">((resolve) => {
+      window.setTimeout(() => resolve("slow"), 3000);
+    });
+    const first = await Promise.race([
+      healthPromise.then((healthy) => ({ kind: "health" as const, healthy })),
+      slow.then(() => ({ kind: "slow" as const })),
+    ]);
+    if (first.kind === "slow") {
+      setLoadingLabel("Iniciando servidor, un momento…");
+    }
+    const healthy =
+      first.kind === "health" ? first.healthy : await healthPromise;
+    if (controller.signal.aborted) return;
+    setLoadingLabel(
+      healthy ? "Resolviendo el episodio…" : "Iniciando servidor, un momento…",
+    );
+
+    const extractOnce = async (): Promise<ExtractResponse> => {
+      const attempt = new AbortController();
+      const forwardAbort = () => attempt.abort();
+      controller.signal.addEventListener("abort", forwardAbort, { once: true });
+      const timer = window.setTimeout(() => attempt.abort(), 35_000);
       try {
-        payload = JSON.parse(text) as ExtractResponse;
-      } catch {
-        payload = null;
+        let response: Response;
+        try {
+          response = await fetch(
+            apiUrl(
+              `/api/extract?source=${encodeURIComponent(source)}&url=${encodeURIComponent(url)}`,
+            ),
+            { signal: attempt.signal },
+          );
+        } catch (caught) {
+          const retryable = new Error(
+            caught instanceof Error ? caught.message : String(caught),
+          ) as Error & { retryable?: boolean };
+          retryable.retryable = true;
+          throw retryable;
+        }
+        const text = await response.text();
+        let payload:
+          | (ExtractResponse & { error?: string; detail?: string; level?: number })
+          | null = null;
+        try {
+          payload = JSON.parse(text) as ExtractResponse;
+        } catch {
+          payload = null;
+        }
+        if (!payload) {
+          throw new Error(
+            `La API de reproducción respondió ${response.status} con HTML. Configura API_BASE con la URL del servidor Node.`,
+          );
+        }
+        if (!response.ok || !payload.streamUrl) {
+          throw new Error(
+            payload.detail || payload.error || `HTTP ${response.status}`,
+          );
+        }
+        return payload;
+      } finally {
+        window.clearTimeout(timer);
+        controller.signal.removeEventListener("abort", forwardAbort);
       }
-      if (!payload) {
-        throw new Error(
-          `La API de reproducción respondió ${response.status} con HTML. En GitHub Pages hace falta un servidor Node: configura VITE_API_BASE.`,
-        );
+    };
+
+    try {
+      let payload: ExtractResponse | null = null;
+      let lastError: Error | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          payload = await extractOnce();
+          break;
+        } catch (caught) {
+          lastError = caught instanceof Error ? caught : new Error(String(caught));
+          const retryable = (caught as { retryable?: boolean }).retryable === true;
+          if (!retryable || attempt === 1) break;
+          setLoadingLabel("Reintentando conexión con el servidor…");
+        }
       }
-      if (!response.ok || !payload.streamUrl) {
-        const detail = payload.detail || payload.error || `HTTP ${response.status}`;
-        throw new Error(detail);
-      }
+      if (!payload) throw lastError ?? new Error("No se pudo extraer el vídeo");
       setStream(payload);
       setPhase("playing");
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") return;
+      if (controller.signal.aborted) return;
       setError(caught instanceof Error ? caught.message : String(caught));
       setPhase("error");
     }
@@ -253,7 +320,7 @@ export function Player({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-bone/70">
             <Loader2 size={26} className="animate-spin text-gold" />
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em]">
-              Resolviendo el episodio…
+              {loadingLabel}
             </p>
           </div>
         )}

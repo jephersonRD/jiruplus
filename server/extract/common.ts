@@ -9,7 +9,8 @@
  * y, si algún día hace falta, su script de nivel 3.
  */
 
-import { chromium, type Browser, type Page, type Response as PlaywrightResponse } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page, type Response as PlaywrightResponse } from "playwright";
+import { config } from "../config.js";
 
 export const DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -194,31 +195,57 @@ export function looksLikePlaylist(text: string): boolean {
 /* Nivel 2 y 3: Chromium headless                                             */
 /* -------------------------------------------------------------------------- */
 
-let browserPromise: Promise<Browser> | null = null;
+let activeSlots = 0;
+interface SlotWaiter {
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+const slotWaiters: SlotWaiter[] = [];
 
-async function getBrowser(): Promise<Browser> {
-  if (!browserPromise) {
-    browserPromise = chromium.launch({ headless: true }).catch((error) => {
-      browserPromise = null;
-      throw new Error(
-        `Chromium no disponible para Playwright: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-  }
-  return browserPromise;
+function makeRelease(): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeSlots = Math.max(0, activeSlots - 1);
+    const next = slotWaiters.shift();
+    if (next) next.resolve();
+  };
 }
 
-export async function closeBrowser(): Promise<void> {
-  const running = browserPromise;
-  browserPromise = null;
-  if (running) {
-    try {
-      const browser = await running;
-      await browser.close();
-    } catch {
-      // Ya estaba cerrado.
-    }
+async function acquireSlot(): Promise<() => void> {
+  if (activeSlots < config.playwrightMaxConcurrency) {
+    activeSlots += 1;
+    return makeRelease();
   }
+
+  return new Promise<() => void>((resolve, reject) => {
+    const waiter: SlotWaiter = {
+      resolve: () => {
+        clearTimeout(waiter.timer);
+        activeSlots += 1;
+        resolve(makeRelease());
+      },
+      reject,
+      timer: setTimeout(() => {
+        const index = slotWaiters.indexOf(waiter);
+        if (index >= 0) slotWaiters.splice(index, 1);
+        reject(
+          new Error(
+            "Todos los navegadores están ocupados; intenta de nuevo en unos segundos.",
+          ),
+        );
+      }, config.extractTimeoutMs),
+    };
+    waiter.timer.unref?.();
+    slotWaiters.push(waiter);
+  });
+}
+
+/** No hay navegador global: cada extracción abre y cierra el suyo. */
+export async function closeBrowser(): Promise<void> {
+  // Se conserva para el apagado ordenado del proceso.
 }
 
 interface CapturedStream {
@@ -236,57 +263,68 @@ async function withPage<T>(
   pageUrl: string,
   run: (page: Page, capture: () => Promise<CapturedStream | null>) => Promise<T>,
 ): Promise<T> {
-  const browser = await getBrowser();
-  const context = await browser.newContext({
-    userAgent: MOBILE_UA,
-    viewport: { width: 412, height: 915 },
-    ignoreHTTPSErrors: true,
-    extraHTTPHeaders: {
-      "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-    },
-  });
-  const page = await context.newPage();
-
-  let resolveCapture: ((value: CapturedStream | null) => void) | null = null;
-  const captured = new Promise<CapturedStream | null>((resolve) => {
-    resolveCapture = resolve;
-  });
-
-  const onResponse = (response: PlaywrightResponse) => {
-    const url = response.url();
-    const contentType = response.headers()["content-type"] ?? "";
-    if (isCaptureCandidate(url, contentType)) {
-      resolveCapture?.({
-        url,
-        contentType,
-      });
-    }
-  };
-
-  page.on("response", onResponse);
-  await page.route("**/*", async (route) => {
-    const type = route.request().resourceType();
-    if (type === "image" || type === "font") {
-      await route.abort();
-      return;
-    }
-    await route.continue();
-  });
-
-  const capture = async () => {
-    const timeout = page.waitForTimeout(25_000).then(() => null);
-    return Promise.race([captured, timeout]);
-  };
+  const release = await acquireSlot();
+  let browser: Browser | null = null;
+  let context: BrowserContext | null = null;
+  let page: Page | null = null;
+  let onResponse: ((response: PlaywrightResponse) => void) | null = null;
 
   try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+    });
+    context = await browser.newContext({
+      userAgent: MOBILE_UA,
+      viewport: { width: 412, height: 915 },
+      ignoreHTTPSErrors: true,
+      extraHTTPHeaders: {
+        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+      },
+    });
+    page = await context.newPage();
+
+    let resolveCapture: ((value: CapturedStream | null) => void) | null = null;
+    const captured = new Promise<CapturedStream | null>((resolve) => {
+      resolveCapture = resolve;
+    });
+
+    onResponse = (response: PlaywrightResponse) => {
+      const url = response.url();
+      const contentType = response.headers()["content-type"] ?? "";
+      if (isCaptureCandidate(url, contentType)) {
+        resolveCapture?.({
+          url,
+          contentType,
+        });
+      }
+    };
+
+    page.on("response", onResponse);
+    await page.route("**/*", async (route) => {
+      const type = route.request().resourceType();
+      if (type === "image" || type === "font") {
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+
+    const capture = async () => {
+      const timeout = page!.waitForTimeout(25_000).then(() => null);
+      return Promise.race([captured, timeout]);
+    };
+
     await page.goto(pageUrl, {
       waitUntil: "domcontentloaded",
       timeout: 30_000,
     });
     return await run(page, capture);
   } finally {
-    page.off("response", onResponse);
-    await context.close().catch(() => undefined);
+    if (page && onResponse) page.off("response", onResponse);
+    await context?.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
+    release();
   }
 }
 

@@ -8,3 +8,5 @@ vite.log
 repo.json
 .env
 .env.*
+!.env.example
+!**/.env.example

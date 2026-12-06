@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: jiruhub-api
+    runtime: docker
+    plan: free
+    region: oregon
+    rootDir: server
+    # Render resuelve dockerfilePath y dockerContext respecto a rootDir.
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: ALLOWED_ORIGINS
+        value: https://jephersonrd.github.io
+      - key: CACHE_TTL_MS
+        value: "600000"
+      - key: PLAYWRIGHT_MAX_CONCURRENCY
+        value: "1"
+      - key: EXTRACT_TIMEOUT_MS
+        value: "25000"
